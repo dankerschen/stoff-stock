@@ -2,7 +2,8 @@
 
 A private sewing manager for iPhone, built as a web app you add to the Home Screen.
 
-- **Stock:** fabrics (with total m and m²), haberdashery, patterns, files; photos, search, folders, archive
+- **Fabrics:** photos, total m and m², filter by type, search, folders, archive
+- **Other:** haberdashery, patterns and files
 - **Projects:** status, deadline, task checklist, links to stock and lists, photos, notes
 - **Notes:** measurements per person with how-to drawings, shopping lists, material lists, notes
 - **Backup:** backup file, and optional login with cloud sync

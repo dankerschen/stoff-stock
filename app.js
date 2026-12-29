@@ -54,14 +54,15 @@ const SCHEMA = {
 };
 
 const TABS = {
-  stock: { label: 'Stock', types: ['fabric', 'haberdashery', 'pattern', 'file'] },
+  fabrics: { label: 'Fabrics', types: ['fabric'] },
+  other: { label: 'Other', types: ['haberdashery', 'pattern', 'file'] },
   projects: { label: 'Projects', types: ['project'] },
   notes: { label: 'Notes', types: ['person', 'shopping', 'material', 'note'] },
   settings: { label: 'Backup', types: [] },
 };
 
 // ---------- State ----------
-const view = { tab: 'stock', type: { stock: 'fabric', projects: 'project', notes: 'person' }, folder: null, archive: false, query: '', status: '', kind: '' };
+const view = { tab: 'fabrics', type: { fabrics: 'fabric', other: 'haberdashery', projects: 'project', notes: 'person' }, folder: null, archive: false, query: '', status: '', kind: '' };
 let edit = null;   // { type, draft, newPhotos: Map, dropPhotos: Set, touched }
 
 // ---------- Lists ----------
@@ -406,14 +407,15 @@ async function login(action) {
 
 // ---------- Drawing and events ----------
 const ICONS = {
-  stock: '<path d="M5 6h12a3 3 0 0 1 3 3v9H8a3 3 0 0 1-3-3z"/><path d="M8 6v12M11 10h6M11 14h6"/>',
+  fabrics: '<path d="M5 6h12a3 3 0 0 1 3 3v9H8a3 3 0 0 1-3-3z"/><path d="M8 6v12M11 10h6M11 14h6"/>',
+  other: '<circle cx="12" cy="12" r="8"/><path d="M9.5 9.5h.01M14.5 9.5h.01M9.5 14.5h.01M14.5 14.5h.01"/>',
   projects: '<circle cx="6" cy="7" r="3"/><circle cx="6" cy="17" r="3"/><path d="M8.5 8.8 20 17M8.5 15.2 20 7"/>',
   notes: '<path d="M3 8h18v8H3z"/><path d="M7 8v4M11 8v3M15 8v4M19 8v3"/>',
   settings: '<path d="M7 18a4 4 0 0 1-.5-8 5.5 5.5 0 0 1 10.7 1A3.5 3.5 0 0 1 17 18z"/>',
 };
 
 function render() {
-  document.body.classList.toggle('mat', !edit && view.tab === 'stock' && view.type.stock === 'fabric');
+  document.body.classList.toggle('mat', !edit && view.tab === 'fabrics');
   $('#screen').innerHTML = edit ? formScreen() : view.tab === 'settings' ? settingsScreen() : listScreen();
   $('#tabs').hidden = !!edit;
   $('#tabs').innerHTML = Object.entries(TABS).map(([k, t]) => `<button data-act="tab" data-tab="${k}" class="${k === view.tab ? 'on' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>${t.label}</button>`).join('');
@@ -435,7 +437,7 @@ const actions = {
   folder: b => { view.folder = b.dataset.id || null; view.query = ''; render(); },
   newfolder: async () => {
     const name = prompt('Folder name')?.trim();
-    if (name) { await store.save([{ id: store.newId(), type: 'folder', stock: view.type.stock, name }]); render(); }
+    if (name) { await store.save([{ id: store.newId(), type: 'folder', stock: view.type[view.tab], name }]); render(); }
   },
   renamefolder: async () => {
     const folder = store.get(view.folder), name = prompt('Folder name', folder.name)?.trim();
