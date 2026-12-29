@@ -1,0 +1,48 @@
+// Pure logic (no browser APIs), so it can be tested with Node.
+
+/** "1,5" or "1.5" → 1.5. Anything else → null. */
+export function num(v) {
+  const s = String(v ?? '').trim().replace(',', '.');
+  if (!/^-?(\d+(\.\d*)?|\.\d+)$/.test(s)) return null;
+  return Number(s);
+}
+
+export const fmt = (n, digits = 2) => Number(n.toFixed(digits)).toLocaleString('en-GB', { maximumFractionDigits: digits });
+
+/** Fabric totals: length in metres, width in centimetres. */
+export function fabricTotals(items) {
+  let m = 0, m2 = 0, partial = false;
+  for (const f of items) {
+    const l = num(f.length), w = num(f.width);
+    if (l != null) m += l;
+    if (l != null && w != null) m2 += (l * w) / 100;
+    if (l == null || w == null) partial = true;
+  }
+  return { m, m2, partial };
+}
+
+export function progress(tasks = []) {
+  const real = tasks.filter(t => t.text?.trim());
+  return real.length ? Math.round(100 * real.filter(t => t.done).length / real.length) : null;
+}
+
+/** A timestamp for a local edit that is always newer than the version being edited. */
+export const stamp = (prev, now = Date.now()) => Math.max(now, (prev?.updatedAt || 0) + 1);
+
+/** A record arriving from the cloud. Returns what to store, or null to keep the local one. */
+export function mergeRemote(local, remote) {
+  if (local && local.updatedAt > remote.updatedAt) return null;       // local is newer: it gets pushed later
+  if (local && local.updatedAt === remote.updatedAt && !local.dirty) return null;
+  return { ...remote, dirty: 0 };
+}
+
+/** A record from a backup file. A backup also brings back things deleted since it was made. */
+export function mergeImport(local, backup, now = Date.now()) {
+  if (backup.deleted) return null;
+  if (!local) return { ...backup, dirty: 1 };
+  if (local.deleted) return { ...backup, updatedAt: stamp(local, now), dirty: 1 };
+  return backup.updatedAt > local.updatedAt ? { ...backup, dirty: 1 } : null;
+}
+
+export const validRecord = r =>
+  !!r && typeof r.id === 'string' && /^[\w-]{1,80}$/.test(r.id) && typeof r.type === 'string' && Number.isFinite(r.updatedAt);

@@ -1,0 +1,5 @@
+# Stays on this computer
+.claude/
+Stitchies-feature-analysis.md
+stoff-stock-backup-*.json
+node_modules/
