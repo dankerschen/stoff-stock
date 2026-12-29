@@ -9,14 +9,9 @@ A private sewing manager for iPhone, built as a web app you add to the Home Scre
 
 No social features, ads or tracking.
 
-## 1. Put it online (GitHub Pages)
+## 1. Online (GitHub Pages)
 
-An iPhone needs an `https` address. Same steps as for Chordsmith:
-
-1. On <https://github.com> create a new **public** repository, e.g. `stoff-stock`.
-2. **Add file → Upload files**: `index.html`, `app.js`, `core.js`, `store.js`, `sync.js`, `measure.js`, `sw.js`, `firebase-config.js`, `manifest.webmanifest` and the whole `icons` folder.
-3. **Settings → Pages → Deploy from a branch**, branch `main`, folder `/ (root)`.
-4. The app is then at `https://<your-username>.github.io/stoff-stock/`.
+The app is live at <https://dankerschen.github.io/stoff-stock/>, published from the `main` branch of <https://github.com/dankerschen/stoff-stock>. A pushed change is online after a minute or two.
 
 Your sewing data is **not** in the repository. It stays on your phone and, if you turn sync on, in your own Firebase project.
 
@@ -34,10 +29,10 @@ Use a new Firebase project, separate from Chordsmith, so the two sets of rules d
    window.FIREBASE_CONFIG = { apiKey: "...", authDomain: "...", projectId: "...", storageBucket: "...", messagingSenderId: "...", appId: "..." };
    ```
 3. **Authentication → Sign-in method:** enable **Email/Password**.
-4. **Authentication → Settings → Authorized domains:** add `<your-username>.github.io`.
+4. **Authentication → Settings → Authorized domains:** add `dankerschen.github.io`.
 5. **Firestore Database → Create database**, production mode, a location near you.
 6. **Firestore → Rules:** paste the contents of `firestore.rules` and **Publish**.
-7. Upload the changed `firebase-config.js` to GitHub.
+7. Commit and push the changed `firebase-config.js`.
 8. In the app: **Backup → Create account**.
 
 The config values are safe to publish; the rules keep each account's data private. Anyone who finds the address could create their own (empty) account. Once yours exists you can stop that under **Authentication → Settings → User actions** by turning off sign-up.
