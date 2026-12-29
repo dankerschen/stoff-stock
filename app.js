@@ -348,7 +348,8 @@ function settingsScreen() {
   else if (!s.available) cloud = `<p class="${s.error ? 'error' : ''}">${esc(s.error || 'Loading…')}</p>`;
   else if (s.user) cloud = `<p>Signed in as <b>${esc(s.user.email)}</b></p><div id="cloud">${cloudStatus()}</div>
       <button data-act="syncnow" class="primary">Sync now</button><button data-act="signout">Sign out</button>`;
-  else cloud = `<form id="login"><div class="field"><label for="email">E-mail</label><input id="email" type="email" autocomplete="username" required></div>
+  else cloud = `<form id="login"><button type="button" data-act="google">Sign in with Google</button>
+      <p>Or use an e-mail address and password:</p><div class="field"><label for="email">E-mail</label><input id="email" type="email" autocomplete="username" required></div>
       <div class="field"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required minlength="8"></div>
       <p class="error" id="loginerror"></p>
       <button class="primary" type="submit">Sign in</button><button type="button" data-act="signup">Create account</button>
@@ -382,7 +383,10 @@ async function login(action) {
   const messages = {
     'auth/invalid-credential': 'E-mail or password is wrong.', 'auth/email-already-in-use': 'This e-mail already has an account.',
     'auth/weak-password': 'Use at least 8 characters.', 'auth/invalid-email': 'That e-mail address is not valid.',
-    'auth/missing-email': 'Enter your e-mail address first.', 'auth/network-request-failed': 'No connection.',
+    'auth/missing-email': 'Enter your e-mail address first.',
+    'auth/popup-blocked': 'The Google window was blocked. Tap the button again, or use e-mail and password.',
+    'auth/operation-not-allowed': 'This sign-in method is not switched on in Firebase.',
+    'auth/admin-restricted-operation': 'New accounts are switched off in Firebase.', 'auth/network-request-failed': 'No connection.',
   };
   out.textContent = '';
   try {
@@ -393,8 +397,11 @@ async function login(action) {
     } else if (action === 'signup') {
       if (password.length < 8) throw { code: 'auth/weak-password' };
       await sync.signUp(email, password);
-    } else await sync.signIn(email, password);
-  } catch (e) { out.textContent = messages[e.code] || e.message; }
+    } else if (action === 'google') await sync.signInGoogle();
+    else await sync.signIn(email, password);
+  } catch (e) {
+    if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') out.textContent = messages[e.code] || e.message;
+  }
 }
 
 // ---------- Drawing and events ----------
@@ -466,6 +473,7 @@ const actions = {
   },
   syncnow: () => sync.syncNow(),
   signout: () => sync.signOut(),
+  google: () => login('google'),
   signup: () => login('signup'),
   reset: () => login('reset'),
 };

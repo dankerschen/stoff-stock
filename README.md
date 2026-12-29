@@ -28,7 +28,7 @@ Use a new Firebase project, separate from Chordsmith, so the two sets of rules d
    ```js
    window.FIREBASE_CONFIG = { apiKey: "...", authDomain: "...", projectId: "...", storageBucket: "...", messagingSenderId: "...", appId: "..." };
    ```
-3. **Authentication → Sign-in method:** enable **Email/Password**.
+3. **Authentication → Sign-in method:** enable **Email/Password**, and **Google** if you want the Google button (pick a support e-mail when asked).
 4. **Authentication → Settings → Authorized domains:** add `dankerschen.github.io`.
 5. **Firestore Database → Create database**, production mode, a location near you.
 6. **Firestore → Rules:** paste the contents of `firestore.rules` and **Publish**.

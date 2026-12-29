@@ -50,6 +50,12 @@ async function onUser(user) {
 
 export const signIn = (email, password) => A.signInWithEmailAndPassword(auth, email, password);
 export const signUp = (email, password) => A.createUserWithEmailAndPassword(auth, email, password);
+// Must run directly from a tap, or the browser blocks the Google window.
+export function signInGoogle() {
+  const provider = new A.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  return A.signInWithPopup(auth, provider);
+}
 export const resetPassword = email => A.sendPasswordResetEmail(auth, email);
 export const signOut = () => A.signOut(auth);
 

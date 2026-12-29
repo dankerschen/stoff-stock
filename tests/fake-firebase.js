@@ -10,6 +10,8 @@ export const onAuthStateChanged = (_, fn) => { listener = fn; fn(user); };
 const enter = async (_, email) => { user = { uid: email.split('@')[0], email }; listener(user); };
 export const signInWithEmailAndPassword = enter;
 export const createUserWithEmailAndPassword = enter;
+export class GoogleAuthProvider { setCustomParameters() {} }
+export const signInWithPopup = async () => enter(null, 'google@x.lu');
 export const sendPasswordResetEmail = async () => {};
 export const signOut = async () => { user = null; listener(null); };
 
