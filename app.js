@@ -61,7 +61,7 @@ const TABS = {
 };
 
 // ---------- State ----------
-const view = { tab: 'stock', type: { stock: 'fabric', projects: 'project', notes: 'person' }, folder: null, archive: false, query: '', status: '' };
+const view = { tab: 'stock', type: { stock: 'fabric', projects: 'project', notes: 'person' }, folder: null, archive: false, query: '', status: '', kind: '' };
 let edit = null;   // { type, draft, newPhotos: Map, dropPhotos: Set, touched }
 
 // ---------- Lists ----------
@@ -70,7 +70,7 @@ const folderOf = r => (r.folderId && store.get(r.folderId)) ? r.folderId : null;
 const thumbOf = r => r.photos?.map(id => store.get(id)).find(Boolean)?.data;
 
 function subtitle(type, r) {
-  const join = (...a) => a.filter(Boolean).join(' · ');
+  const join = (...a) => a.filter(Boolean).join(', ');
   const size = k => num(r[k]) != null ? `${fmt(num(r[k]))} ${r[k + 'Unit'] || (k === 'diameter' ? 'mm' : 'cm')}` : '';
   switch (type) {
     case 'fabric': return join(r.fabricType, r.composition, num(r.length) != null && `${fmt(num(r.length))} m`, num(r.width) != null && `${fmt(num(r.width))} cm wide`);
@@ -83,11 +83,54 @@ function subtitle(type, r) {
     }
     case 'person': return `${Object.values(r.m || {}).filter(v => String(v).trim()).length} measurements`;
     case 'shopping': { const rows = r.rows || []; return `${rows.filter(x => !x.done).length} to buy`; }
-    case 'material': return `${(r.rows || []).length} item(s)`;
+    case 'material': return `${(r.rows || []).length} item${(r.rows || []).length === 1 ? '' : 's'}`;
     default: return (r.text || '').split('\n')[0];
   }
 }
 const date = s => { const d = new Date(s + 'T00:00'); return isNaN(d) ? s : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); };
+
+// ---------- Fabric swatches ----------
+// Stand-in cloth for a fabric without a photo, chosen by its type (first match wins).
+const ART = ['french terry', 'jersey', 'jacquard', 'sweat', 'denim', 'linen', 'viscose', 'fleece', 'wool', 'canvas', 'oilcloth', 'woven cotton', 'cotton'];
+function artFor(fabricType) {
+  const t = String(fabricType || '').toLowerCase(), hit = ART.find(a => t.includes(a));
+  return `art/${hit === 'cotton' ? 'woven-cotton' : hit ? hit.replace(' ', '-') : 'fabric'}.jpg`;
+}
+
+/** Edges cut with pinking shears, as a CSS polygon. */
+function pinked(teeth = 13, depth = 3.2) {
+  const along = Array.from({ length: teeth * 2 + 1 }, (_, i) => [i * 100 / (teeth * 2), i % 2 ? 0 : depth]);
+  const fit = v => (depth + v * (100 - 2 * depth) / 100).toFixed(2);
+  const pts = [
+    ...along.map(([a, d]) => [fit(a), d]), ...along.map(([a, d]) => [100 - d, fit(a)]),
+    ...along.map(([a, d]) => [fit(100 - a), 100 - d]), ...along.map(([a, d]) => [d, fit(100 - a)]),
+  ];
+  return `polygon(${pts.map(([x, y]) => `${x}% ${y}%`).join(',')})`;
+}
+
+/** A measuring tape showing how much is left. The full tile is 3 m. */
+function tape(r) {
+  const l = num(r.length);
+  if (l == null) return '<span class="tape unknown">no length yet</span>';
+  return `<span class="tape" style="--left:${Math.max(0, Math.min(100, l / 3 * 100)).toFixed(1)}%"><b>${fmt(l)} m</b></span>`;
+}
+
+function swatch(r) {
+  const own = thumbOf(r), w = num(r.width);
+  return `<li><button class="swatch" data-act="open" data-id="${attr(r.id)}">
+    <span class="cut"><img src="${attr(own || artFor(r.fabricType))}" alt="" loading="lazy"></span>
+    ${tape(r)}
+    <b>${esc(r.name || 'Untitled')}</b>
+    <small>${esc([r.fabricType, w != null && `${fmt(w)} cm wide`].filter(Boolean).join(', '))}</small></button></li>`;
+}
+
+function empty(type, plain) {
+  if (plain) return `<p class="empty">${plain}</p>`;
+  const s = SCHEMA[type];
+  return `<div class="empty"><img src="art/${type === 'fabric' ? 'empty-stash' : 'empty-bits'}.jpg" alt="">
+    <p>No ${esc(s.title.toLowerCase())} saved yet.</p>
+    <button class="primary" data-act="new">Add ${esc(s.one === 'item' ? 'an item' : 'a ' + s.one)}</button></div>`;
+}
 
 function row(type, r) {
   const t = thumbOf(r);
@@ -107,6 +150,14 @@ function listScreen() {
   if (view.folder && !folder) view.folder = null;
   const title = folder ? folder.name : s.title;
 
+  let kinds = '';
+  if (type === 'fabric') {
+    const present = [...new Set(store.all('fabric').filter(r => !!r.archived === view.archive).map(r => (r.fabricType || '').trim()).filter(Boolean))].sort();
+    if (view.kind && !present.includes(view.kind)) view.kind = '';
+    if (present.length > 1) kinds = `<div class="chips kinds" aria-label="Filter by type">${['', ...present].map(k =>
+      `<button data-act="kind" data-kind="${attr(k)}" class="${view.kind === k ? 'on' : ''}">${esc(k || 'All types')}</button>`).join('')}</div>`;
+  }
+
   let tools = `<input type="search" id="q" placeholder="Search ${attr(s.title.toLowerCase())}" value="${attr(view.query)}" autocomplete="off">`;
   if (s.stock) tools += `<div class="chips">
       ${folder ? `<button data-act="folder" data-id="">‹ All</button><button data-act="renamefolder">Rename</button><button data-act="delfolder">Delete folder</button>`
@@ -115,36 +166,44 @@ function listScreen() {
   if (type === 'project') tools += `<div class="chips">${['', ...STATUSES].map(x => `<button data-act="status" data-status="${x}" class="${view.status === x ? 'on' : ''}">${x || 'All'}</button>`).join('')}</div>`;
 
   return `<header><h1>${esc(title)}</h1><button class="add" data-act="new" aria-label="Add ${attr(s.one)}">＋</button></header>
-    <main>${seg}${tools}<div id="results">${results()}</div></main>`;
+    <main>${seg}${tools}${kinds}<div id="results">${results()}</div></main>`;
 }
 
 function results() {
   const type = view.type[view.tab], s = SCHEMA[type], q = view.query.trim().toLowerCase();
   let items = store.all(type).sort(byName), folders = '';
+  const kind = type === 'fabric' ? view.kind : '';
+  const ofKind = r => !kind || (r.fabricType || '').trim() === kind;
   if (s.stock) {
     items = items.filter(r => !!r.archived === view.archive);
-    if (!q && !view.archive) {
+    if (!q && !kind && !view.archive) {
       if (!view.folder) {
         folders = store.all('folder').filter(x => x.stock === type).sort(byName).map(x => {
           const inside = items.filter(r => folderOf(r) === x.id);
           return `<li><button class="row" data-act="folder" data-id="${attr(x.id)}"><span class="dot">▤</span>
-            <span class="txt"><b>${esc(x.name)}</b><small>${inside.length} item(s)${type === 'fabric' && inside.length ? ' · ' + totals(inside) : ''}</small></span><span class="chev">›</span></button></li>`;
+            <span class="txt"><b>${esc(x.name)}</b><small>${inside.length} item${inside.length === 1 ? '' : 's'}${type === 'fabric' && inside.length ? ', ' + totals(inside) : ''}</small></span><span class="chev">›</span></button></li>`;
         }).join('');
       }
-      items = items.filter(r => folderOf(r) === view.folder);
     }
+    // Inside a folder, search and type stay inside it. At the top level they look everywhere.
+    if (view.folder) items = items.filter(r => folderOf(r) === view.folder);
+    else if (!q && !kind && !view.archive) items = items.filter(r => !folderOf(r));
   }
+  items = items.filter(ofKind);
   if (type === 'project' && view.status) items = items.filter(r => r.status === view.status);
   if (q) items = items.filter(r => searchText(r).includes(q));
-  const list = folders + items.map(r => row(type, r)).join('');
-  if (!list) return `<p class="empty">${q ? 'Nothing found.' : view.archive ? 'The archive is empty.' : `Nothing here yet. Tap ＋ to add a ${esc(s.one)}.`}</p>`;
+  if (!folders && !items.length) return empty(type,
+    q || kind ? 'Nothing found.' : view.archive ? 'The archive is empty.' : view.status ? 'No project with this status.' : view.folder ? 'This folder is empty. Tap + to add to it.' : '');
   // Totals cover everything shown, including what sits inside folders.
-  const counted = type === 'fabric' ? store.all('fabric').filter(r => !!r.archived === view.archive && (!view.folder || folderOf(r) === view.folder) && (!q || searchText(r).includes(q))) : [];
-  return `<ul class="list">${list}</ul>${counted.length ? `<p class="total">${counted.length} fabric(s) · ${totals(counted)}</p>` : ''}`;
+  const counted = type === 'fabric' ? store.all('fabric').filter(r => !!r.archived === view.archive && ofKind(r) && (!view.folder || folderOf(r) === view.folder) && (!q || searchText(r).includes(q))) : [];
+  const stash = counted.length ? `<p class="stash">${totals(counted)} <span>in ${counted.length} fabric${counted.length === 1 ? '' : 's'}</span></p>` : '';
+  const main = !items.length ? '' : type === 'fabric' ? `<ul class="swatches">${items.map(swatch).join('')}</ul>`
+    : `<ul class="list">${items.map(r => row(type, r)).join('')}</ul>`;
+  return `${stash}${folders ? `<ul class="list folders">${folders}</ul>` : ''}${main}`;
 }
 function totals(items) {
-  const t = fabricTotals(items), more = t.partial ? 'at least ' : '';
-  return `${more}${fmt(t.m)} m · ${more}${fmt(t.m2)} m²`;
+  const t = fabricTotals(items);
+  return `${t.partial ? 'at least ' : ''}<b>${fmt(t.m)} m</b>, ${fmt(t.m2)} m²`;
 }
 
 // ---------- Form ----------
@@ -173,7 +232,7 @@ function field(x) {
       return wrap(`<div class="pair"><input id="${id}" data-key="${x.key}" inputmode="decimal" value="${attr(v)}">
         <select data-key="${x.key}Unit" aria-label="${attr(x.label)} unit">${['mm', 'cm', 'm'].map(u => `<option ${u === unit ? 'selected' : ''}>${u}</option>`).join('')}</select></div>`);
     }
-    case 'url': return wrap(`<input id="${id}" data-key="${x.key}" type="url" value="${attr(v)}" placeholder="https://">${/^https?:\/\//i.test(v) ? `<a href="${attr(v)}" target="_blank" rel="noopener">Open link ↗</a>` : ''}`);
+    case 'url': return wrap(`<input id="${id}" data-key="${x.key}" type="url" value="${attr(v)}" placeholder="https://">${/^https?:\/\//i.test(v) ? `<a href="${attr(v)}" target="_blank" rel="noopener">Open link</a>` : ''}`);
     case 'select': return wrap(`<select id="${id}" data-key="${x.key}">${x.default ? '' : '<option value="">–</option>'}${x.options.map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`);
     case 'ref': return wrap(`<select id="${id}" data-key="${x.key}"><option value="">–</option>${store.all(x.to).sort(byName).map(r => `<option value="${attr(r.id)}" ${r.id === v ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`);
     case 'links': {
@@ -339,15 +398,24 @@ async function login(action) {
 }
 
 // ---------- Drawing and events ----------
+const ICONS = {
+  stock: '<path d="M5 6h12a3 3 0 0 1 3 3v9H8a3 3 0 0 1-3-3z"/><path d="M8 6v12M11 10h6M11 14h6"/>',
+  projects: '<circle cx="6" cy="7" r="3"/><circle cx="6" cy="17" r="3"/><path d="M8.5 8.8 20 17M8.5 15.2 20 7"/>',
+  notes: '<path d="M3 8h18v8H3z"/><path d="M7 8v4M11 8v3M15 8v4M19 8v3"/>',
+  settings: '<path d="M7 18a4 4 0 0 1-.5-8 5.5 5.5 0 0 1 10.7 1A3.5 3.5 0 0 1 17 18z"/>',
+};
+
 function render() {
+  document.body.classList.toggle('mat', !edit && view.tab === 'stock' && view.type.stock === 'fabric');
   $('#screen').innerHTML = edit ? formScreen() : view.tab === 'settings' ? settingsScreen() : listScreen();
   $('#tabs').hidden = !!edit;
-  $('#tabs').innerHTML = Object.entries(TABS).map(([k, t]) => `<button data-act="tab" data-tab="${k}" class="${k === view.tab ? 'on' : ''}">${t.label}</button>`).join('');
+  $('#tabs').innerHTML = Object.entries(TABS).map(([k, t]) => `<button data-act="tab" data-tab="${k}" class="${k === view.tab ? 'on' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>${t.label}</button>`).join('');
 }
 
 const actions = {
-  tab: b => { view.tab = b.dataset.tab; view.folder = null; view.query = ''; view.archive = false; render(); scrollTo(0, 0); },
-  type: b => { view.type[view.tab] = b.dataset.type; view.folder = null; view.query = ''; view.archive = false; render(); },
+  kind: b => { view.kind = b.dataset.kind; render(); },
+  tab: b => { view.kind = ''; view.tab = b.dataset.tab; view.folder = null; view.query = ''; view.archive = false; render(); scrollTo(0, 0); },
+  type: b => { view.kind = ''; view.type[view.tab] = b.dataset.type; view.folder = null; view.query = ''; view.archive = false; render(); },
   new: () => openForm(view.type[view.tab]),
   open: b => openForm(view.type[view.tab], b.dataset.id),
   back: () => { if (!edit.touched || confirm('Discard your changes?')) { edit = null; render(); } },
@@ -457,12 +525,13 @@ function cloudChanged() {
   if (edit) return;
   if (view.tab === 'settings') {
     const box = $('#cloud');
-    if (box && sync.state.user) box.innerHTML = cloudStatus();
+    if (box && sync.state.user && !(sync.state.status === 'ok' && sync.state.received)) box.innerHTML = cloudStatus();
     else render();
   } else if (sync.state.status === 'ok' && sync.state.received) $('#results').innerHTML = results();
 }
 
 try {
+  document.documentElement.style.setProperty('--pinked', pinked());
   await store.open();
   render();
   navigator.storage?.persist?.();
