@@ -1,6 +1,6 @@
 // The user interface. Screens are described by SCHEMA below; one generic list and one
 // generic form handle every kind of record.
-import { num, fmt, fabricTotals, progress } from './core.js';
+import { num, fmt, fabricTotals, progress, checkNumber, cutLength } from './core.js';
 import * as store from './store.js';
 import * as sync from './sync.js';
 import { MEASUREMENTS, figure } from './measure.js';
@@ -11,7 +11,8 @@ const attr = esc;
 
 // ---------- What each kind of record contains ----------
 const f = (key, label, kind = 'text', extra = {}) => ({ key, label, kind, ...extra });
-const BOUGHT = [f('storage', 'Storage place'), f('boughtFrom', 'Bought from'), f('boughtOn', 'Bought on', 'date'), f('price', 'Price (€)', 'number')];
+const buy = (key, label, kind, extra) => f(key, label, kind, { group: 'buy', ...extra });
+const BOUGHT = [buy('storage', 'Storage place', 'text', { suggest: true }), buy('boughtFrom', 'Bought from', 'text', { suggest: true }), buy('boughtOn', 'Bought on', 'date'), buy('price', 'Price (€)', 'number')];
 const NOTES = f('notes', 'Notes', 'textarea');
 const PHOTOS = f('photos', 'Photos', 'photos');
 const CATEGORIES = ['Top', 'Jacket / coat', 'Trousers', 'Skirt', 'Dress', 'Baby / kids', 'Bag', 'Accessory', 'Home', 'Other'];
@@ -21,8 +22,9 @@ const SCHEMA = {
   fabric: { one: 'fabric', title: 'Fabrics', stock: true, fields: [
     PHOTOS, f('name', 'Name', 'text', { required: true }),
     f('fabricType', 'Type', 'text', { options: ['Jersey', 'Woven cotton', 'Jacquard', 'Sweat', 'French terry', 'Denim', 'Linen', 'Viscose', 'Fleece', 'Wool', 'Canvas', 'Oilcloth'] }),
-    f('composition', 'Composition'), f('length', 'Length (m)', 'number'), f('width', 'Width (cm)', 'number'),
-    f('colour', 'Colour'), ...BOUGHT, f('care', 'Care instructions', 'textarea'), NOTES] },
+    f('length', 'Length (m)', 'number', { check: { high: 50 }, unit: 'm' }), f('width', 'Width (cm)', 'number', { check: { positive: true, low: 20, high: 400 }, unit: 'cm' }),
+    f('colour', 'Colour'), f('composition', 'Composition'), ...BOUGHT,
+    f('care', 'Care instructions', 'textarea', { group: 'more' }), { ...NOTES, group: 'more' }] },
   haberdashery: { one: 'item', title: 'Haberdashery', stock: true, fields: [
     PHOTOS, f('name', 'Name', 'text', { required: true }),
     f('kind', 'Type', 'text', { options: ['Button', 'Zip', 'Thread', 'Elastic', 'Ribbon', 'Bias binding', 'Cord', 'Snap fastener', 'Interfacing'] }),
@@ -113,7 +115,7 @@ function pinked(teeth = 13, depth = 3.2) {
 function tape(r) {
   const l = num(r.length);
   if (l == null) return '<span class="tape unknown">no length yet</span>';
-  return `<span class="tape" style="--left:${Math.max(0, Math.min(100, l / 3 * 100)).toFixed(1)}%"><b>${fmt(l)} m</b></span>`;
+  return `<span class="tape" style="--left:${Math.max(0, Math.min(100, l / 3 * 100)).toFixed(1)}%"><b>${fmt(l)} m</b>${l > 3 ? '<i>over 3 m</i>' : ''}</span>`;
 }
 
 function swatch(r) {
@@ -130,7 +132,7 @@ function empty(type, plain) {
   const s = SCHEMA[type];
   return `<div class="empty"><img src="art/${type === 'fabric' ? 'empty-stash' : 'empty-bits'}.jpg" alt="">
     <p>No ${esc(s.title.toLowerCase())} saved yet.</p>
-    <button class="primary" data-act="new">Add ${esc(s.one === 'item' ? 'an item' : 'a ' + s.one)}</button></div>`;
+    <button class="primary" data-act="new">Add ${esc(s.one)}</button></div>`;
 }
 
 function row(type, r) {
@@ -208,21 +210,64 @@ function totals(items) {
 }
 
 // ---------- Form ----------
-function openForm(type, id) {
+function openForm(type, id, carry) {
   const old = id && store.get(id);
   const draft = old ? structuredClone(old) : { id: store.newId(), type };
   if (!old) {
     for (const x of SCHEMA[type].fields) if (x.default) draft[x.key] = x.default;
     if (SCHEMA[type].stock && view.folder) draft.folderId = view.folder;
+    if (SCHEMA[type].stock && view.archive) draft.archived = true;
+    Object.assign(draft, carry);
   }
-  edit = { type, draft, isNew: !old, newPhotos: new Map(), dropPhotos: new Set(), touched: false };
+  edit = newEdit({ type, draft, isNew: !old });
+  hideToast();
   render();
   scrollTo(0, 0);
 }
 
+const newEdit = o => ({
+  newPhotos: new Map(), dropPhotos: new Set(), cut: '', touched: false,
+  showArchived: !o.isNew || !!o.draft.archived, wasArchived: !!o.draft.archived,
+  ...o, jobs: Promise.resolve(), pending: 0, saving: false, errors: {}, other: new Set(),
+});
+
+// An unsaved form survives the phone closing the app: it is kept until saved or discarded.
+let draftTimer;
+function flushDraft() {
+  clearTimeout(draftTimer);
+  if (!edit?.touched) return;
+  const { type, draft, isNew, newPhotos, dropPhotos, cut, showArchived, wasArchived } = edit;
+  store.setMeta('draft', { type, draft, isNew, newPhotos, dropPhotos, cut, showArchived, wasArchived }).catch(console.warn);
+}
+function touch() { edit.touched = true; clearTimeout(draftTimer); draftTimer = setTimeout(flushDraft, 500); }
+function clearDraft() { clearTimeout(draftTimer); store.setMeta('draft', null).catch(console.warn); }
+function closeForm() { clearDraft(); hideToast(); edit = null; }
+
+async function restoreDraft() {
+  const d = await store.getMeta('draft').catch(() => null);
+  if (!d || !SCHEMA[d.type]) return;
+  if (!d.isNew && store.get(d.draft.id)?.updatedAt !== d.draft.updatedAt
+    && !confirm(`“${d.draft.name}” was changed or deleted since you started editing it. Restore your unsaved entry anyway?`)) return clearDraft();
+  view.tab = Object.keys(TABS).find(k => TABS[k].types.includes(d.type));
+  view.type[view.tab] = d.type;
+  edit = newEdit({ ...d, touched: true });
+  render();
+  toast('Restored what you were entering');
+}
+
+// ---------- Messages ----------
+let toastTimer, undoFn;
+function toast(text, undo) {
+  clearTimeout(toastTimer);
+  undoFn = undo;
+  $('#toast').innerHTML = `<p>${esc(text)}${undo ? ' <button type="button" data-act="undo">Undo</button>' : ''}</p>`;
+  toastTimer = setTimeout(hideToast, undo ? 8000 : 3000);
+}
+function hideToast() { clearTimeout(toastTimer); undoFn = null; $('#toast').innerHTML = ''; }
+
 function field(x) {
   const d = edit.draft, v = d[x.key] ?? '', id = 'f-' + x.key;
-  const wrap = inner => `<div class="field"><label for="${id}">${esc(x.label)}</label>${inner}</div>`;
+  const wrap = inner => `<div class="field"><label for="${id}">${esc(x.label)}${x.required ? ' (required)' : ''}</label>${inner}</div>`;
   const group = inner => `<fieldset><legend>${esc(x.label)}</legend>${inner}</fieldset>`;
   switch (x.kind) {
     case 'textarea': return wrap(`<textarea id="${id}" data-key="${x.key}" rows="${x.rows || 3}">${esc(v)}</textarea>`);
@@ -245,8 +290,11 @@ function field(x) {
     }
     case 'photos': {
       const ids = (d.photos || []).filter(p => edit.newPhotos.has(p) || store.get(p));
-      return group(`<div class="photos">${ids.map(p => `<figure><img src="${attr(edit.newPhotos.get(p) || store.get(p).data)}" alt="Photo"><button type="button" data-act="dropphoto" data-id="${attr(p)}" aria-label="Remove photo">✕</button></figure>`).join('')}
-        <label class="addphoto">＋<input type="file" id="photo" accept="image/*" multiple hidden></label></div>`);
+      const alt = i => `Photo ${i + 1} of ${ids.length}${d.name ? ' of ' + d.name : ''}`;
+      return `<fieldset id="photos-box"><legend>${esc(x.label)}</legend><div class="photos">${ids.map((p, i) => `<figure><img src="${attr(edit.newPhotos.get(p) || store.get(p).data)}" alt="${attr(alt(i))}"><button type="button" data-act="dropphoto" data-id="${attr(p)}" aria-label="Remove ${attr(alt(i).toLowerCase())}"><span aria-hidden="true">✕</span></button></figure>`).join('')}
+        ${'<span class="loading">Adding photo…</span>'.repeat(edit.pending)}
+        <button type="button" class="addphoto" data-act="addphoto" aria-label="Add photo">＋</button>
+        <input type="file" id="photo" class="hidden-input" accept="image/*" multiple tabindex="-1" aria-hidden="true"></div></fieldset>`;
     }
     case 'tasks': {
       const tasks = d.tasks || [], p = progress(tasks);
@@ -271,43 +319,137 @@ function field(x) {
     case 'body': return group(MEASUREMENTS.map(([key, label, how, spec]) => `<div class="measure">
         <label for="m-${key}">${label}</label><input id="m-${key}" data-body="${key}" inputmode="decimal" value="${attr(d.m?.[key])}">
         <button type="button" data-act="help" data-key="${key}" aria-label="How to measure ${attr(label)}">?</button></div>`).join(''));
-    default: return wrap(`<input id="${id}" data-key="${x.key}" value="${attr(v)}" ${x.options ? `list="${id}-list"` : ''} autocomplete="off">
-      ${x.options ? `<datalist id="${id}-list">${x.options.map(o => `<option value="${attr(o)}">`).join('')}</datalist>` : ''}`);
+    default: {
+      // Values already in use can be picked again, so the same thing is not spelled two ways.
+      const used = () => [...new Set(Object.values(TABS).flatMap(t => t.types).filter(t => x.suggest ? SCHEMA[t].stock : t === edit.type)
+        .flatMap(store.all).map(r => String(r[x.key] || '').trim()).filter(Boolean))].sort();
+      if (x.options) {
+        const list = [...new Set([...x.options, ...used()])];
+        const other = edit.other.has(x.key) || (v !== '' && !list.includes(v));
+        return wrap(`<select id="${id}" data-choice="${x.key}"><option value="">–</option>${list.map(o => `<option value="${attr(o)}" ${!other && o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}<option value="__other" ${other ? 'selected' : ''}>Other…</option></select>
+          <input id="${id}-other" class="other" data-key="${x.key}" value="${attr(other ? v : '')}" aria-label="${attr(x.label)}, your own" placeholder="Type it here" autocomplete="off" ${other ? '' : 'hidden'}>`);
+      }
+      return wrap(`<input id="${id}" data-key="${x.key}" value="${attr(v)}" ${x.suggest ? `list="${id}-list"` : ''} autocomplete="off">
+        ${x.suggest ? `<datalist id="${id}-list">${used().map(o => `<option value="${attr(o)}">`).join('')}</datalist>` : ''}`);
+    }
   }
 }
+
+/** "Cut off" on a saved fabric: type how much was used, Save subtracts it. */
+const leaves = () => {
+  if (!edit.cut.trim()) return '';
+  const left = cutLength(edit.draft.length, edit.cut);
+  return left == null ? 'That is not possible with the length above.' : `Leaves ${fmt(Number(left))} m`;
+};
+const cutField = () => edit.type === 'fabric' && !edit.isNew && (num(edit.draft.length) > 0 || edit.cut)
+  ? `<div class="field"><label for="f-cut">Cut off (m)</label><input id="f-cut" data-cut inputmode="decimal" value="${attr(edit.cut)}"><p class="hint" id="leaves">${esc(leaves())}</p></div>` : '';
 
 function formScreen() {
   const s = SCHEMA[edit.type], d = edit.draft;
   let extra = '';
   if (s.stock) {
     const folders = store.all('folder').filter(x => x.stock === edit.type).sort(byName);
-    extra = `<div class="field"><label for="f-folderId">Folder</label><select id="f-folderId" data-key="folderId"><option value="">–</option>${folders.map(x => `<option value="${attr(x.id)}" ${d.folderId === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
-      <label class="check"><input type="checkbox" data-key="archived" ${d.archived ? 'checked' : ''}> Archived</label>`;
+    if (folders.length) extra = `<div class="field"><label for="f-folderId">Folder</label><select id="f-folderId" data-key="folderId"><option value="">–</option>${folders.map(x => `<option value="${attr(x.id)}" ${d.folderId === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>`;
+    if (edit.showArchived) extra += `<label class="check"><input type="checkbox" data-key="archived" ${d.archived ? 'checked' : ''}> Archived</label>`;
   }
-  return `<header><button data-act="back">‹ Back</button><h1>${edit.isNew ? 'New ' + esc(s.one) : esc(d.name || s.one)}</h1><button data-act="save" class="primary">Save</button></header>
-    <main><form id="form" novalidate>${s.fields.map(field).join('')}${extra}
-    ${edit.isNew ? '' : `<button type="button" class="danger" data-act="delete">Delete ${esc(s.one)}</button>`}</form></main>`;
+  const inGroup = g => s.fields.filter(x => x.group === g);
+  const plain = s.fields.filter(x => !x.group).map(x => field(x) + (x.key === 'length' ? cutField() : '')).join('');
+  const bought = inGroup('buy').length ? `<fieldset class="group"><legend>Purchase</legend>${inGroup('buy').map(field).join('')}</fieldset>` : '';
+  const more = inGroup('more').length ? `<details data-links="more" ${inGroup('more').some(x => d[x.key]) ? 'open' : ''}><summary>Care and notes</summary>${inGroup('more').map(field).join('')}</details>` : '';
+  return `<header><button data-act="back">‹ Back</button><h1>${edit.isNew ? 'Add ' + esc(s.one) : esc(d.name || s.one)}</h1><button data-act="save" class="primary">Save</button></header>
+    <main><form id="form" novalidate>${plain}${bought}${more}${extra}
+    ${edit.isNew ? '' : `<button type="button" class="danger" data-act="delete">Delete ${esc(s.one)}</button>`}</form></main>
+    <div class="bar"><button class="primary" data-act="save">Save</button>${edit.isNew ? '<button data-act="savemore">Save and add another</button>' : ''}</div>`;
 }
+
+/** Put messages under the fields that stop saving. */
+function showErrors() {
+  for (const [key, message] of Object.entries(edit.errors)) {
+    const input = $('#f-' + key);
+    if (!input || $(`#f-${key}-err`)) continue;
+    input.setAttribute('aria-invalid', 'true');
+    input.setAttribute('aria-describedby', `f-${key}-err`);
+    (input.closest('.pair') || input).insertAdjacentHTML('afterend', `<p class="error" id="f-${key}-err">${esc(message)}</p>`);
+  }
+}
+const drawPhotos = () => { const box = $('#photos-box'); if (box) box.outerHTML = field(PHOTOS); };
 
 /** Re-draw the form without losing the scroll position. */
 function redraw() {
   const y = scrollY, open = [...document.querySelectorAll('details[open]')].map(e => e.dataset.links);
   render();
   for (const key of open) { const e = document.querySelector(`details[data-links="${key}"]`); if (e) e.open = true; }
+  if (edit) showErrors();
   scrollTo(0, y);
 }
 
-async function saveForm() {
-  const d = edit.draft;
-  if (!String(d.name || '').trim()) { alert('Please enter a name first.'); $('#f-name')?.focus(); return; }
-  d.name = d.name.trim();
-  if (d.tasks) d.tasks = d.tasks.filter(t => t.text.trim());
-  if (d.rows) d.rows = d.rows.filter(r => r.article?.trim() || r.qty?.trim() || r.props?.trim());
-  const photos = [...edit.newPhotos].filter(([id]) => d.photos.includes(id)).map(([id, data]) => ({ id, type: 'photo', data }));
-  try { await store.save([...photos, d], [...edit.dropPhotos]); }
-  catch (e) { alert('Saving failed: ' + e.message); return; }
-  edit = null;
+async function saveForm(again) {
+  const form = edit;
+  if (!form || form.saving) return;
+  form.saving = true;
+  const buttons = on => document.querySelectorAll('[data-act="save"], [data-act="savemore"]').forEach(b => b.disabled = !on);
+  buttons(false);
+  try {
+    await form.jobs;                       // photos still being shrunk are part of this entry
+    if (edit !== form) return;             // discarded meanwhile
+    await write(form, again);
+  } finally {
+    form.saving = false;
+    if (edit === form) buttons(true);
+  }
+}
+
+async function write(form, again) {
+  const s = SCHEMA[form.type], d = form.draft, errors = {}, unusual = [];
+  if (!String(d.name || '').trim()) errors.name = 'Enter a name.';
+  for (const x of s.fields.filter(x => x.kind === 'number' || x.kind === 'measure')) {
+    const result = checkNumber(d[x.key], x.check);
+    if (result.error) errors[x.key] = result.error;
+    else if (result.unusual) unusual.push(`${x.label.split(' (')[0]} ${d[x.key]} ${x.unit}`);
+  }
+  const cutting = form.cut.trim() !== '';
+  const left = cutting ? cutLength(d.length, form.cut) : null;
+  if (cutting && left == null) errors.cut = 'Enter how much you cut, no more than the length.';
+  form.errors = errors;
+  if (Object.keys(errors).length) {
+    redraw();
+    $(`#f-${Object.keys(errors)[0]}`)?.focus();
+    return;
+  }
+  if (unusual.length && !confirm(`${unusual.join(' and ')}: is that right?`)) return;
+
+  const rec = structuredClone(d);          // the form keeps its values if saving fails
+  rec.name = rec.name.trim();
+  if (rec.tasks) rec.tasks = rec.tasks.filter(t => t.text.trim());
+  if (rec.rows) rec.rows = rec.rows.filter(r => r.article?.trim() || r.qty?.trim() || r.props?.trim());
+  if (cutting) rec.length = left;
+  const photos = [...form.newPhotos].filter(([id]) => rec.photos.includes(id)).map(([id, data]) => ({ id, type: 'photo', data }));
+  try { await store.save([...photos, rec], [...form.dropPhotos]); }
+  catch (e) { console.error(e); alert('Could not save. Your entries are still here. Try again.'); return; }
+  closeForm();
+
+  if (again) {
+    const carry = { folderId: rec.folderId, archived: rec.archived };
+    for (const key of ['storage', 'boughtFrom', 'boughtOn']) if (rec[key]) carry[key] = rec[key];
+    openForm(form.type, null, carry);
+    toast('Saved. Add the next one.');
+  } else showSaved(form, rec);
+}
+
+/** Back to the list, with the saved entry in view unless it was just moved to the archive. */
+function showSaved(form, rec) {
+  const stock = SCHEMA[form.type].stock;
+  const find = () => $(`#screen [data-act="open"][data-id="${rec.id}"]`);
   render();
+  if (stock && !form.isNew && !!rec.archived !== form.wasArchived) return toast(rec.archived ? 'Moved to the archive' : 'Moved out of the archive');
+  if (!find()) {
+    view.query = view.kind = view.status = '';
+    if (stock) { view.folder = folderOf(rec); view.archive = !!rec.archived; }
+    render();
+  }
+  find()?.classList.add('saved');
+  find()?.scrollIntoView({ block: 'center' });
+  toast(rec.archived ? 'Saved to the archive' : 'Saved');
 }
 
 // ---------- Photos ----------
@@ -416,7 +558,9 @@ const ICONS = {
 
 function render() {
   document.body.classList.toggle('mat', !edit && view.tab === 'fabrics');
+  document.body.classList.toggle('editing', !!edit);
   $('#screen').innerHTML = edit ? formScreen() : view.tab === 'settings' ? settingsScreen() : listScreen();
+  document.querySelectorAll('#form input').forEach(i => i.enterKeyHint = 'next');
   $('#tabs').hidden = !!edit;
   $('#tabs').innerHTML = Object.entries(TABS).map(([k, t]) => `<button data-act="tab" data-tab="${k}" class="${k === view.tab ? 'on' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>${t.label}</button>`).join('');
 }
@@ -427,12 +571,16 @@ const actions = {
   type: b => { view.kind = ''; view.type[view.tab] = b.dataset.type; view.folder = null; view.query = ''; view.archive = false; render(); },
   new: () => openForm(view.type[view.tab]),
   open: b => openForm(view.type[view.tab], b.dataset.id),
-  back: () => { if (!edit.touched || confirm('Discard your changes?')) { edit = null; render(); } },
-  save: saveForm,
+  back: () => { if (!edit.touched || confirm('Discard your changes?')) { closeForm(); render(); } },
+  save: () => saveForm(),
+  savemore: () => saveForm(true),
+  addphoto: () => $('#photo').click(),
+  undo: () => { const fn = undoFn; hideToast(); fn?.(); },
   delete: async () => {
     if (!confirm(`Delete “${edit.draft.name}”? This cannot be undone.`)) return;
-    await store.save([], [edit.draft.id, ...(store.get(edit.draft.id)?.photos || [])]);
-    edit = null; render();
+    try { await store.save([], [edit.draft.id, ...(store.get(edit.draft.id)?.photos || [])]); }
+    catch (e) { console.error(e); alert('Could not delete. Nothing was removed.'); return; }
+    closeForm(); render();
   },
   folder: b => { view.folder = b.dataset.id || null; view.query = ''; render(); },
   newfolder: async () => {
@@ -450,16 +598,22 @@ const actions = {
   archive: () => { view.archive = !view.archive; view.folder = null; render(); },
   status: b => { view.status = b.dataset.status; render(); },
   dropphoto: b => {
-    const id = b.dataset.id;
-    edit.draft.photos = edit.draft.photos.filter(p => p !== id);
-    if (!edit.newPhotos.delete(id)) edit.dropPhotos.add(id);
-    edit.touched = true; redraw();
+    const id = b.dataset.id, form = edit, at = form.draft.photos.indexOf(id), data = form.newPhotos.get(id);
+    form.draft.photos = form.draft.photos.filter(p => p !== id);
+    if (!form.newPhotos.delete(id)) form.dropPhotos.add(id);
+    touch(); drawPhotos();
+    toast('Photo removed', () => {
+      if (edit !== form) return;
+      form.draft.photos.splice(at, 0, id);
+      if (data) form.newPhotos.set(id, data); else form.dropPhotos.delete(id);
+      touch(); drawPhotos();
+    });
   },
   taskadd: () => { (edit.draft.tasks ||= []).push({ text: '', done: false }); redraw(); document.querySelector(`[data-task="${edit.draft.tasks.length - 1}"][data-prop="text"]`).focus(); },
-  taskdel: b => { edit.draft.tasks.splice(+b.dataset.i, 1); edit.touched = true; redraw(); },
-  taskup: b => { const t = edit.draft.tasks, i = +b.dataset.i; [t[i - 1], t[i]] = [t[i], t[i - 1]]; edit.touched = true; redraw(); },
+  taskdel: b => { edit.draft.tasks.splice(+b.dataset.i, 1); touch(); redraw(); },
+  taskup: b => { const t = edit.draft.tasks, i = +b.dataset.i; [t[i - 1], t[i]] = [t[i], t[i - 1]]; touch(); redraw(); },
   rowadd: () => { (edit.draft.rows ||= []).push({ qty: '', unit: 'm', article: '', props: '', done: false }); redraw(); },
-  rowdel: b => { edit.draft.rows.splice(+b.dataset.i, 1); edit.touched = true; redraw(); },
+  rowdel: b => { edit.draft.rows.splice(+b.dataset.i, 1); touch(); redraw(); },
   help: b => {
     const [, label, how, spec] = MEASUREMENTS.find(m => m[0] === b.dataset.key);
     const dlg = $('#help');
@@ -490,7 +644,20 @@ addEventListener('input', e => {
   if (t.id === 'q') { view.query = t.value; $('#results').innerHTML = results(); return; }
   if (!edit) return;
   const d = edit.draft, value = t.type === 'checkbox' ? t.checked : t.value;
-  if (t.dataset.key) d[t.dataset.key] = value;
+  const key = t.dataset.key || t.dataset.choice || (t.dataset.cut != null && 'cut');
+  if (key && edit.errors[key]) {
+    delete edit.errors[key];
+    t.removeAttribute('aria-invalid');
+    $(`#f-${key}-err`)?.remove();
+  }
+  if (t.dataset.cut != null) { edit.cut = value; $('#leaves').textContent = leaves(); }
+  else if (t.dataset.choice) {
+    const own = $(`#f-${key}-other`), other = value === '__other';
+    other ? edit.other.add(key) : edit.other.delete(key);
+    d[key] = other ? '' : value;
+    own.value = ''; own.hidden = !other;
+    if (other) own.focus();
+  } else if (t.dataset.key) d[t.dataset.key] = value;
   else if (t.dataset.task) d.tasks[t.dataset.task][t.dataset.prop] = value;
   else if (t.dataset.row) d.rows[t.dataset.row][t.dataset.prop] = value;
   else if (t.dataset.body) (d.m ||= {})[t.dataset.body] = value;
@@ -499,30 +666,54 @@ addEventListener('input', e => {
     value ? set.add(t.value) : set.delete(t.value);
     d[t.dataset.link] = [...set];
   } else return;
-  edit.touched = true;
+  if (t.dataset.key === 'length' && $('#leaves')) $('#leaves').textContent = leaves();
+  touch();
 });
+
+// Return moves to the next field.
+addEventListener('keydown', e => {
+  const t = e.target;
+  if (e.key !== 'Enter' || e.isComposing || t.tagName !== 'INPUT' || t.type === 'checkbox' || !t.closest('#form')) return;
+  e.preventDefault();
+  const all = [...document.querySelectorAll('#form input:not([type=file], [type=checkbox]), #form select, #form textarea')].filter(el => el.checkVisibility?.() ?? el.offsetParent);
+  const next = all[all.indexOf(t) + 1];
+  next ? next.focus() : t.blur();
+});
+addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushDraft(); });
+addEventListener('pagehide', flushDraft);
 
 addEventListener('change', async e => {
   const t = e.target;
   if (t.id === 'photo') {
-    const current = edit;
-    for (const file of t.files) {
-      try {
-        const data = await shrink(file), id = store.newId();
+    const current = edit, files = [...t.files];
+    if (!files.length) return;
+    t.value = '';                                           // so the same picture can be picked again
+    current.pending += files.length;
+    touch(); drawPhotos();                                  // only the photos, so typing is not interrupted
+    const job = (async () => {
+      for (const file of files) {
+        let data;
+        try { data = await shrink(file); }
+        catch { alert(`Could not read ${file.name}.`); }
+        current.pending--;
         if (edit !== current) return;                       // the form was closed meanwhile
-        current.newPhotos.set(id, data);
-        (current.draft.photos ||= []).push(id);
-        current.touched = true;
-      } catch { alert(`Could not read ${file.name}.`); }
-    }
-    redraw();
+        if (data) {
+          const id = store.newId();
+          current.newPhotos.set(id, data);
+          (current.draft.photos ||= []).push(id);
+          touch();
+        }
+        drawPhotos();
+      }
+    })();
+    current.jobs = Promise.all([current.jobs, job]);
   } else if (t.id === 'import' && t.files[0]) {
     try {
       const n = await store.importData(JSON.parse(await t.files[0].text()));
       alert(`${n} entries restored.`);
     } catch (err) { alert('Restore failed: ' + err.message); }
     render();
-  } else if (edit && (t.dataset.task || t.dataset.link)) redraw();   // update progress and tags
+  } else if (edit && (t.dataset.link || (t.dataset.task && t.type === 'checkbox'))) redraw();   // update progress and tags
 });
 
 addEventListener('submit', e => {
@@ -544,6 +735,7 @@ try {
   document.documentElement.style.setProperty('--pinked', pinked());
   await store.open();
   render();
+  await restoreDraft();
   navigator.storage?.persist?.();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
   sync.init(window.FIREBASE_CONFIG, cloudChanged);

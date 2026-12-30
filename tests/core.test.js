@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { num, fabricTotals, progress, stamp, mergeRemote, mergeImport, validRecord } from '../core.js';
+import { num, fabricTotals, progress, stamp, mergeRemote, mergeImport, validRecord, checkNumber, cutLength } from '../core.js';
 
 test('decimal comma and junk', () => {
   assert.equal(num('1,5'), 1.5);
@@ -40,4 +40,23 @@ test('broken records are refused', () => {
   assert.equal(validRecord(r(1)), true);
   assert.equal(validRecord({ id: '<x>', type: 'note', updatedAt: 1 }), false);
   assert.equal(validRecord({ id: 'a', type: 'note' }), false);
+});
+
+test('number fields: empty and 0 length are fine, negatives and text are not', () => {
+  assert.deepEqual(checkNumber('', { high: 50 }), {});
+  assert.deepEqual(checkNumber('0', { high: 50 }), {});
+  assert.deepEqual(checkNumber('1,5', { high: 50 }), {});
+  assert.ok(checkNumber('-3').error);
+  assert.ok(checkNumber('abc').error);
+  assert.ok(checkNumber('0', { positive: true }).error);
+  assert.ok(checkNumber('150', { high: 50 }).unusual);
+  assert.ok(checkNumber('1.5', { positive: true, low: 20 }).unusual);
+});
+
+test('cutting fabric', () => {
+  assert.equal(cutLength('2.8', '0.4'), '2.4');
+  assert.equal(cutLength('2,8', '2,8'), '0');
+  assert.equal(cutLength('1', '1.2'), null);
+  assert.equal(cutLength('1', '0'), null);
+  assert.equal(cutLength('', '1'), null);
 });

@@ -1,6 +1,6 @@
 // Makes the app start offline. Own files: network first (updates show at once), cache if it is slow or gone.
 // Firebase libraries: cached on first use. Login and data requests are never cached.
-const CACHE = 'stoffstock-v2';
+const CACHE = 'stoffstock-v3';
 const SHELL = ['./', './index.html', './app.js', './core.js', './store.js', './sync.js', './measure.js',
   './firebase-config.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 

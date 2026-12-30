@@ -2,10 +2,9 @@
 <!-- Test page: the real app with a fake cloud. Made from index.html. -->
 <html lang="en">
 <head>
+<meta charset="utf-8">
 <base href="/">
 <script type="importmap">{"imports":{"https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js":"/tests/fake-firebase.js","https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js":"/tests/fake-firebase.js","https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js":"/tests/fake-firebase.js"}}</script>
-
-<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Stoff-Stock</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -20,17 +19,18 @@
 /* Cutting mat, measuring tape, tailor's chalk. Fonts are the ones built into iPhone. */
 :root{
   --mat:#1c5a4d; --mat-line:rgb(255 255 255 / .09); --tape:#f4c430; --ink:#14241f; --pin:#b4233f;
-  --bg:#eef2f1; --card:#fff; --text:var(--ink); --muted:#53655f; --line:#cfdad6; --accent:#1c5a4d; --on:#fff; --soft:#dde8e4;
+  --bg:#eef2f1; --card:#fff; --text:var(--ink); --muted:#53655f; --line:#cfdad6; --accent:#1c5a4d; --on:#fff; --soft:#dde8e4; --field:#6f837d;
   --head:"Avenir Next Condensed", "Bahnschrift SemiCondensed", "Roboto Condensed", system-ui, sans-serif;
   --figures:"DIN Condensed", "Bahnschrift Condensed", "Avenir Next Condensed", system-ui, sans-serif;
   color-scheme:light dark;
 }
 @media (prefers-color-scheme: dark){
-  :root{ --mat:#123a32; --mat-line:rgb(255 255 255 / .06); --bg:#0d1715; --card:#16241f; --text:#e8f1ee; --muted:#9db3ac; --line:#2b3f39; --accent:#7fd1bd; --on:#06211b; --soft:#1e332d; --pin:#ff8ea0; }
+  :root{ --mat:#123a32; --mat-line:rgb(255 255 255 / .06); --bg:#0d1715; --card:#16241f; --text:#e8f1ee; --muted:#9db3ac; --line:#2b3f39; --accent:#7fd1bd; --on:#06211b; --soft:#1e332d; --pin:#ff8ea0; --field:#6f8a82; }
 }
 *{ box-sizing:border-box; }
 body{ margin:0; min-height:100vh; background:var(--bg); color:var(--text); font:17px/1.4 -apple-system, system-ui, sans-serif; -webkit-text-size-adjust:100%; }
-:focus-visible{ outline:3px solid var(--tape); outline-offset:2px; }
+:focus-visible{ outline:3px solid var(--text); outline-offset:2px; box-shadow:0 0 0 2px var(--tape); }
+header :focus-visible, .mat main :focus-visible{ outline-color:var(--tape); box-shadow:none; }
 
 /* Header: a strip of mat with the tape's graduations along its lower edge */
 header{ position:sticky; top:0; z-index:2; display:flex; align-items:center; gap:8px; padding:calc(env(safe-area-inset-top) + 10px) 16px 16px; background:var(--mat); color:#fff; }
@@ -50,7 +50,7 @@ header button{ margin:0; background:transparent; border-color:rgb(255 255 255 / 
 header button.primary, header button.add{ background:var(--tape); border-color:var(--tape); color:var(--ink); }
 header button.add{ width:44px; padding:0; border-radius:50%; font-size:26px; }
 
-input, select, textarea{ width:100%; min-height:44px; padding:8px 10px; border:1.5px solid var(--line); border-radius:8px; background:var(--card); color:var(--text); font:inherit; font-size:16px; }
+input, select, textarea{ width:100%; min-height:44px; padding:8px 10px; border:1.5px solid var(--field); border-radius:8px; background:var(--card); color:var(--text); font:inherit; font-size:16px; }
 input[type=checkbox]{ width:24px; min-height:24px; height:24px; flex:none; accent-color:var(--accent); }
 input[type=date]{ -webkit-appearance:none; appearance:none; display:block; }
 
@@ -91,6 +91,7 @@ body.mat{ background-color:var(--mat); background-image:
 .tape::before{ content:""; position:absolute; inset:0 auto 0 0; width:var(--left, 0%); background:
   repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 6px) bottom / 100% 5px no-repeat, var(--tape); }
 .tape b{ position:absolute; left:4px; top:2px; padding:0 4px; background:var(--tape); color:var(--ink); font:700 17px/19px var(--figures); }
+.tape i{ position:absolute; right:4px; top:2px; padding:0 3px; background:var(--tape); color:var(--ink); font:600 13px/19px var(--figures); font-style:normal; }
 .tape.unknown{ padding-left:8px; font-size:13px; line-height:24px; }
 .swatch > b, .swatch > small{ display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .swatch > b{ font:600 19px/1.25 var(--head); }
@@ -125,9 +126,12 @@ summary{ min-height:40px; color:var(--accent); cursor:pointer; }
 progress{ width:100%; accent-color:var(--accent); }
 .photos{ display:flex; flex-wrap:wrap; gap:8px; }
 .photos figure{ position:relative; margin:0; }
-.photos img, .addphoto{ width:104px; height:104px; object-fit:cover; border-radius:6px; }
-.addphoto{ display:grid; place-items:center; border:2px dashed var(--line); color:var(--accent); font-size:28px; cursor:pointer; }
-.photos figure button{ position:absolute; top:2px; right:2px; min-height:32px; width:32px; padding:0; margin:0; border-radius:50%; }
+.photos img, .addphoto, .loading{ width:104px; height:104px; object-fit:cover; border-radius:6px; }
+.addphoto{ margin:0; padding:0; border:2px dashed var(--field); background:none; font-size:28px; }
+.loading{ display:grid; place-items:center; padding:6px; border-radius:6px; background:var(--soft); color:var(--muted); font-size:13px; text-align:center; }
+.hidden-input{ position:absolute; width:1px; height:1px; min-height:0; opacity:0; pointer-events:none; }
+.photos figure button{ position:absolute; top:0; right:0; width:44px; height:44px; padding:0; margin:0; border:0; background:none; }
+.photos figure button span{ display:grid; place-items:center; width:30px; height:30px; border-radius:50%; background:var(--card); color:var(--accent); border:1.5px solid var(--field); }
 .measure{ display:flex; align-items:center; gap:8px; margin-bottom:6px; }
 .measure label{ flex:1; } .measure input{ width:96px; } .measure button{ margin:0; width:44px; flex:none; }
 dialog{ max-width:min(340px, 90vw); border:0; border-top:8px solid var(--tape); border-radius:12px; background:var(--card); color:var(--text); text-align:center; }
@@ -138,6 +142,26 @@ dialog::backdrop{ background:rgb(0 0 0 / .55); }
 section{ margin-bottom:16px; padding:14px; background:var(--card); border-radius:12px; }
 section p{ margin-top:0; }
 .error{ color:var(--pin) !important; }
+.field .error{ margin:4px 0 0; font-size:15px; }
+[aria-invalid="true"]{ border-color:var(--pin); }
+#f-cut + .hint, #leaves{ margin:4px 0 0; font-size:15px; }
+.other{ margin-top:6px; }
+.other[hidden]{ display:none; }
+.group{ margin-top:22px; }
+.group legend{ font-size:20px; color:var(--text); }
+details[data-links="more"]{ margin-bottom:14px; }
+
+/* While a form is open: Save within reach of the thumb */
+.bar{ position:fixed; left:0; right:0; bottom:0; z-index:2; display:flex; gap:8px; padding:8px 16px calc(env(safe-area-inset-bottom) + 8px); background:var(--card); border-top:1px solid var(--line); }
+.bar button{ flex:1; margin:0; }
+.bar button + button{ flex:1.7; white-space:nowrap; padding:8px; }
+#form input, #form select, #form textarea{ scroll-margin:90px 0; }
+body.editing main{ padding-bottom:calc(env(safe-area-inset-bottom) + 76px); }
+#toast{ position:fixed; left:16px; right:16px; bottom:calc(env(safe-area-inset-bottom) + 76px); z-index:3; display:flex; justify-content:center; pointer-events:none; }
+#toast p{ margin:0; padding:10px 16px; border-radius:10px; background:var(--text); color:var(--bg); pointer-events:auto; }
+#toast button{ margin:0 -8px 0 8px; border:0; background:none; color:inherit; font-weight:700; text-decoration:underline; }
+.row.saved{ background:var(--soft); }
+.swatch.saved .cut{ outline:3px solid var(--tape); outline-offset:4px; }
 
 #tabs{ position:fixed; left:0; right:0; bottom:0; display:flex; padding:0 4px env(safe-area-inset-bottom); background:var(--card); border-top:1px solid var(--line); }
 #tabs[hidden]{ display:none; }
@@ -150,6 +174,7 @@ section p{ margin-top:0; }
 <div id="screen"></div>
 <nav id="tabs"></nav>
 <dialog id="help"></dialog>
+<div id="toast" role="status"></div>
 <noscript>This app needs JavaScript.</noscript>
 <script>window.FIREBASE_CONFIG={fake:true}</script>
 <script type="module" src="app.js"></script>

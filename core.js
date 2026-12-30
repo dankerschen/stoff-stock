@@ -21,6 +21,25 @@ export function fabricTotals(items) {
   return { m, m2, partial };
 }
 
+/**
+ * Is a number field acceptable? Empty is fine. `error` blocks saving; `unusual` only asks.
+ * positive: zero is not allowed. low / high: outside this range is probably a typo.
+ */
+export function checkNumber(v, { positive = false, low, high } = {}) {
+  if (!String(v ?? '').trim()) return {};
+  const n = num(v);
+  if (n == null) return { error: 'Enter a number, for example 1.5.' };
+  if (n < 0 || (positive && n === 0)) return { error: positive ? 'Enter a number above 0.' : 'This cannot be below 0.' };
+  return (low != null && n < low) || (high != null && n > high) ? { unusual: true } : {};
+}
+
+/** What is left after cutting, as a field value. null if the cut is not possible. */
+export function cutLength(length, cut) {
+  const l = num(length), c = num(cut);
+  if (l == null || c == null || c <= 0 || c > l + 1e-9) return null;
+  return String(Math.max(0, Math.round((l - c) * 100) / 100));
+}
+
 export function progress(tasks = []) {
   const real = tasks.filter(t => t.text?.trim());
   return real.length ? Math.round(100 * real.filter(t => t.done).length / real.length) : null;
